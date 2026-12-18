@@ -19,6 +19,20 @@ it("aceita o WhatsApp igual ao próprio telefone e mapeia uma coluna única", ()
   expect(rows[0]).toMatchObject({ phone: "31987654321", whatsapp: "" })
   expect(checkRows(rows, w.leads)[0].ok).toBe(true)
 })
+it("distingue o botão Abrir, o número do WhatsApp e o telefone principal", () => {
+  const headers = ["Nome completo", "Telefone", "WhatsApp", "Número do WhatsApp"]
+  const table = [
+    ["Ana", "(91) 91234-5678", "Abrir", "—"],
+    ["Bia", "(19) 91234-5678", "Abrir", "37912345678"],
+  ]
+  const rows = fromMatrix(table, mapping(headers, table))
+  expect(checkRows(rows, []).map((r) => r.ok)).toEqual([true, true])
+  expect(rows.map((r) => r.whatsapp)).toEqual(["", "37912345678"])
+  const plain = fromMatrix(table, mapping(headers.slice(0, 3)))
+  expect(plain[0].whatsapp).toBe("")
+  expect(checkRows([{ ...rows[0], whatsapp: "123" }], [])[0].status).toBe("WhatsApp inválido")
+  expect(checkRows([{ ...rows[0], phone: "123" }], [])[0].status).toBe("Telefone inválido")
+})
 const person = () => {
   const w = empty()
   apply(w, { type: "lead", data: first })

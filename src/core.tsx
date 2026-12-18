@@ -21,6 +21,7 @@ export type Overlay = {
     | "loss"
   id?: string
   lead?: string
+  reservation?: string
   task?: string
   period?: string
   ids?: string[]

@@ -38,6 +38,7 @@ import {
   findLead,
   phone,
   type Lead,
+  courseLabel,
 } from "../shared/model"
 import { brl, cents, moneyInput, sum, closed } from "../shared/finance"
 import { dateBR } from "../shared/dates"
@@ -129,7 +130,7 @@ export function LeadForm({ id }: { id?: string }) {
           <input name="course" list="lead-courses" defaultValue={old?.course} />
           <datalist id="lead-courses">
             {w.courses?.map((c) => (
-              <option key={c.name} value={c.name} />
+              <option key={courseLabel(c)} value={courseLabel(c)} />
             ))}
           </datalist>
         </Field>

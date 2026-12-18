@@ -8,6 +8,7 @@ export const headers = {
     "celular",
     "fone",
     "tel",
+    "número do whatsapp",
     "whatsapp",
     "whats",
     "zap",
@@ -19,12 +20,21 @@ export const headers = {
   course: ["Curso", "curso de interesse", "produto", "interesse", "course"],
   city: ["Cidade", "municipio", "city"],
   uf: ["UF", "estado"],
-  source: ["Origem", "canal", "fonte", "source"],
+  source: [
+    "Origem",
+    "origem do lead",
+    "origem lead",
+    "fonte do lead",
+    "canal de origem",
+    "canal",
+    "fonte",
+    "source",
+  ],
   value: ["Valor", "proposta", "valor da proposta", "preco"],
   category: ["Categoria", "categoria do curso"],
   tags: ["Tags", "etiquetas"],
   notes: ["Observações", "obs", "notas"],
-  whatsapp: ["WhatsApp", "whats", "zap"],
+  whatsapp: ["WhatsApp", "whats", "zap", "número do WhatsApp"],
   owner: ["Responsável", "consultor", "vendedor"],
   company: ["Empresa", "empresa onde trabalha"],
   education: ["Escolaridade"],
@@ -38,7 +48,7 @@ export type Draft = Record<Column, string> & { selected: boolean; review: string
 function normalize(s: string) {
   return key(s).replace(/[^a-z0-9]/g, "")
 }
-export function mapping(names: string[]) {
+export function mapping(names: string[], rows: string[][] = []) {
   const indices = columns.map(
     (col) =>
       headers[col]
@@ -46,14 +56,22 @@ export function mapping(names: string[]) {
         .find((i) => i >= 0) ?? -1,
   )
   const whats = columns.indexOf("whatsapp")
+  const explicit = names.findIndex((n) => normalize(n) === "numerodowhatsapp")
+  if (explicit >= 0 && rows.every((row) => !importCell("whatsapp", row[indices[whats]])))
+    indices[whats] = explicit
   if (indices[whats] === indices[columns.indexOf("phone")]) indices[whats] = -1
   return indices
+}
+function importCell(column: Column, raw: string | undefined) {
+  const value = raw?.trim() ?? ""
+  if (column === "whatsapp" && /^(?:abrir(?: (?:o )?whatsapp)?|[-–—]+)$/i.test(value)) return ""
+  return value
 }
 export function fromMatrix(matrix: string[][], map: number[]) {
   return matrix.map(
     (r) =>
       ({
-        ...Object.fromEntries(columns.map((c, i) => [c, r[map[i]]?.trim() ?? ""])),
+        ...Object.fromEntries(columns.map((c, i) => [c, importCell(c, r[map[i]])])),
         selected: true,
         review: "",
       }) as Draft,
@@ -69,7 +87,8 @@ export function checkRows(rows: Draft[], leads: Lead[]) {
     let invalid = "",
       data: LeadData | undefined
     if (row.name.trim().length < 2) invalid = "Falta nome"
-    else if (!p || (row.whatsapp && !whatsapp)) invalid = "Telefone inválido"
+    else if (!p) invalid = "Telefone inválido"
+    else if (row.whatsapp && !whatsapp) invalid = "WhatsApp inválido"
     else {
       try {
         const value = cents(row.value)

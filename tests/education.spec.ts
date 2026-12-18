@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test"
+import { fillRegistration } from "./studentFields"
 test("catálogo por imagem local, proposta, resposta, matrícula e venda", async ({
   page,
   request,
@@ -58,20 +59,20 @@ test("catálogo por imagem local, proposta, resposta, matrícula e venda", async
   await page.getByText("Baixar imagem").click()
   await (await download).saveAs("test-results/proposta.png")
   await page.getByText("Gerar cadastro reserva").click()
-  await page.getByText("Gerar link de teste").click()
+  await expect(page.getByLabel("Preço combinado")).toHaveValue("810,00")
+  await page.getByRole("button", { name: "Gerar reserva", exact: true }).click()
   const link = await page.getByLabel("Link de teste").inputValue()
   const token = link.split("#")[1]
   const preflight = await request.post("/api/reserva", { headers, data: { token } })
-  expect(await preflight.json()).toEqual({ course: "Enfermagem", org: w.profile.org })
+  expect(await preflight.json()).toEqual({ course: "Enfermagem", org: w.profile.org, price: 81000 })
   const student = await context.newPage()
   await student.setViewportSize({ width: 390, height: 844 })
   await student.goto(link)
   await expect(student.getByText("Enfermagem")).toBeVisible()
   await student.getByLabel("Nome completo").fill("Aluna Exemplo")
-  await student.getByLabel("Telefone").fill("11938381010")
+  await student.getByLabel("Número de telefone").fill("11938381010")
   await student.getByLabel("E-mail").fill("aluna@example.invalid")
-  await student.getByLabel("Cidade").fill("Campinas")
-  await student.getByLabel("Escolaridade").fill("Ensino médio")
+  await fillRegistration(student)
   await student.getByRole("checkbox").check()
   await student.screenshot({ path: "test-results/aluno.png", fullPage: true })
   const response = student.waitForResponse((r) => r.url().endsWith("/api/reserva"))

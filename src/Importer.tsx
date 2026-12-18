@@ -11,6 +11,9 @@ import {
   ArrowRight,
 } from "lucide-react"
 import Papa from "papaparse"
+import { readImage } from "./ocr"
+import { isSource, leadTable, printLeads } from "./printLeads"
+import { pastedSheet } from "./pastedSheet"
 import {
   columns,
   headers,
@@ -33,8 +36,15 @@ export default function Importer() {
   const [approved, approve] = useState(false)
   const [image, setImage] = useState<File>()
   const [reading, setReading] = useState(false)
+  const [recognized, setRecognized] = useState("")
+  const [cells, setCells] = useState("")
+  const [sheetHeader, setSheetHeader] = useState<boolean>()
+  const [ignored, setIgnored] = useState(0)
   const ref = useRef<HTMLInputElement>(null)
-  const checked = checkRows(rows, w.leads)
+  const checked = checkRows(
+    rows.map((row) => (isSource(row.name) ? { ...row, name: "" } : row)),
+    w.leads,
+  )
   const valid = checked.filter((r) => r.ok).map((r) => r.data!)
   const review = checked.filter((r) => r.review && r.ok).length
   const invalid = checked.filter((r) => r.invalid).length
@@ -43,8 +53,46 @@ export default function Importer() {
     setPage(0)
     setRows([])
     setMatrix([])
+    setRecognized("")
+    setCells("")
+    setSheetHeader(undefined)
+    setIgnored(0)
     approve(false)
     setImage(undefined)
+  }
+  function loadTable(table: string[][], m: number[]) {
+    const result = leadTable(table, m)
+    if (result.table.length < 2)
+      throw Error("Encontrei apenas títulos ou origens. Inclua o nome e o telefone dos contatos.")
+    setMatrix(result.table)
+    setMap(m)
+    setRows(fromMatrix(result.table.slice(1), m))
+    setIgnored(result.ignored)
+  }
+  function analyzeCells(header?: boolean) {
+    try {
+      if (
+        header === undefined &&
+        /^(?:nome(?: completo| do lead)?|cliente)\s*[:\t]/im.test(cells) &&
+        /^(?:telefone|celular|whatsapp|fone|tel)\s*[:\t]/im.test(cells)
+      ) {
+        if (new Blob([cells]).size > 4000000) throw Error("Cole até 4 MB por vez.")
+        const list = printLeads(cells)
+        if (!list.length || list.length > 2000)
+          throw Error("Confira os telefones com DDD e o limite de 2.000 contatos.")
+        setName("Contatos colados")
+        setRows(list)
+        return
+      }
+      const sheet = pastedSheet(cells, header)
+      loadTable(sheet.table, sheet.map)
+      setName("Planilha colada")
+      setSheetHeader(sheet.hasHeader)
+      setPage(0)
+      approve(false)
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Confira as células copiadas.", true)
+    }
   }
   async function read(file: File) {
     if (reading || busy) return
@@ -77,10 +125,8 @@ export default function Importer() {
         .map((r, index) => ({ index, hits: mapping(r).filter((n) => n !== -1).length }))
         .sort((a, b) => b.hits - a.hits)[0].index
       table = table.slice(first)
-      const m = mapping(table[0])
-      setMatrix(table)
-      setMap(m)
-      setRows(fromMatrix(table.slice(1), m))
+      const m = mapping(table[0], table.slice(1))
+      loadTable(table, m)
     } catch (e) {
       notify(e instanceof Error ? e.message : "Falha na leitura da planilha.", true)
     } finally {
@@ -89,8 +135,14 @@ export default function Importer() {
   }
   useEffect(() => {
     const paste = (e: ClipboardEvent) => {
+      if (reading || busy || rows.length || image || e.defaultPrevented) return
       const file = e.clipboardData?.files[0]
-      if (file && file.type.startsWith("image/") && !rows.length) {
+      const text = e.clipboardData?.getData("text/plain")
+      if (text?.trim() && (!file || text.includes("\t"))) {
+        if (e.target instanceof HTMLElement && e.target.closest("input,textarea,[contenteditable]")) return
+        e.preventDefault()
+        setCells(text)
+      } else if (file && file.type.startsWith("image/")) {
         e.preventDefault()
         void read(file)
       }
@@ -98,6 +150,24 @@ export default function Importer() {
     window.addEventListener("paste", paste)
     return () => window.removeEventListener("paste", paste)
   })
+  async function localRead() {
+    if (!image || reading || busy) return
+    setReading(true)
+    try {
+      const text = await readImage(image)
+      setRecognized(text)
+      const drafts = printLeads(text)
+      if (!drafts.length)
+        return notify("Não encontrei telefone com DDD. Recorte o print e tente novamente.", true)
+      if (drafts.length > 2000) return notify("Use até 2.000 contatos por imagem.", true)
+      setRows(drafts)
+      setImage(undefined)
+    } catch {
+      notify("Não consegui ler o print. Tente uma imagem mais nítida em PNG ou JPG.", true)
+    } finally {
+      setReading(false)
+    }
+  }
   async function analyze() {
     if (!image) return
     const result = (await ai({ image: await fileURL(image) })) as Partial<Draft>[] | undefined
@@ -156,13 +226,45 @@ export default function Importer() {
       subtitle="Revise e corrija os dados antes de incluir novos leads."
       tools={
         rows.length || image ? (
-          <button onClick={reset}>
+          <button onClick={reset} disabled={reading || busy}>
             <ArrowLeft />
             Escolher outro arquivo
           </button>
         ) : null
       }
     >
+      {!rows.length && !image && (
+        <Panel title="Colar dados da planilha">
+          <div className="pad stack">
+            <label htmlFor="sheet-paste">
+              Copie as células do Excel ou Google Planilhas e cole aqui com Ctrl + V. Inclua os títulos das
+              colunas se puder.
+            </label>
+            <textarea
+              id="sheet-paste"
+              rows={3}
+              wrap="off"
+              spellCheck={false}
+              disabled={reading || busy}
+              value={cells}
+              onChange={(e) => setCells(e.target.value)}
+              placeholder={"Nome\tTelefone\tE-mail\nAna Silva\t(11) 98765-4321\tana@example.com"}
+            />
+            <div className="toolbar">
+              <button
+                className="primary"
+                disabled={!cells.trim() || reading || busy}
+                onClick={() => analyzeCells()}
+              >
+                <ClipboardPaste />
+                Analisar dados
+              </button>
+              {cells && <button onClick={() => setCells("")}>Limpar</button>}
+              <small>Até 2.000 contatos. Revise os dados antes de importar.</small>
+            </div>
+          </div>
+        </Panel>
+      )}
       {!rows.length && !image && (
         <Panel>
           <div className="pad">
@@ -212,8 +314,8 @@ export default function Importer() {
               ))}
             </div>
             <small>
-              Planilhas são lidas neste navegador. A extração de imagens requer a OpenAI e confirmação antes
-              do envio.
+              Leitura gratuita neste navegador. Para prints, use um contato por linha com nome e telefone
+              com DDD.
             </small>
           </div>
         </Panel>
@@ -222,21 +324,70 @@ export default function Importer() {
         <Panel title={name}>
           <div className="pad stack">
             <p>
-              {config.ai
-                ? "A imagem será enviada à OpenAI para extração. Confira se pode compartilhar os dados. O CRM não salva a imagem original."
-                : "Configure OPENAI_API_KEY e OPENAI_MODEL no servidor para extrair dados de imagens. CSV e Excel funcionam localmente."}
+              O OCR gratuito lê o print neste navegador. Confira nomes, telefones e e-mails antes de
+              importar.
             </p>
-            <button className="primary" disabled={!config.ai || busy} onClick={analyze}>
-              {busy ? "Extraindo…" : "Enviar para extração"}
+            <button className="primary" disabled={reading || busy} onClick={localRead}>
+              {reading ? "Lendo print…" : "Ler print com OCR gratuito"}
             </button>
+            {recognized && (
+              <details>
+                <summary>Texto reconhecido</summary>
+                <pre style={{ whiteSpace: "pre-wrap" }}>{recognized}</pre>
+              </details>
+            )}
+            {config.ai && (
+              <details>
+                <summary>Alternativa com OpenAI</summary>
+                <p>Esta opção envia a imagem à OpenAI e pode gerar custos.</p>
+                <button disabled={reading || busy} onClick={analyze}>
+                  Enviar para a OpenAI
+                </button>
+              </details>
+            )}
           </div>
         </Panel>
       )}
       {!!rows.length && (
         <Panel title={"Revisão · " + name}>
+          {sheetHeader !== undefined && (
+            <div className="pad toolbar">
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={sheetHeader}
+                  disabled={busy}
+                  onChange={(e) => analyzeCells(e.target.checked)}
+                />
+                Primeira linha contém títulos
+              </label>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  reset()
+                  setCells(cells)
+                }}
+              >
+                Editar dados colados
+              </button>
+              <small>Alterar os títulos refaz a leitura e descarta edições da tabela.</small>
+            </div>
+          )}
+          {recognized && (
+            <details className="pad">
+              <summary>Conferir texto reconhecido pelo OCR</summary>
+              <pre style={{ whiteSpace: "pre-wrap" }}>{recognized}</pre>
+            </details>
+          )}
           <div className="pad stack">
+            {rows.some((row) => isSource(row.name)) && (
+              <p className="notice">
+                Uma origem apareceu na coluna Nome. Corrija o nome ou ajuste o mapeamento para liberar o
+                contato.
+              </p>
+            )}
             {matrix.length > 0 && (
-              <details open={map[0] < 0 || map[1] < 0}>
+              <details open={map[0] < 0 || map[1] < 0 || sheetHeader === false}>
                 <summary>Mapear colunas</summary>
                 <div className="cards">
                   {columns.map((c: Column, i) => (
@@ -257,6 +408,7 @@ export default function Importer() {
             )}
             <div className="tools">
               <b>{rows.length} identificados</b>
+              {ignored > 0 && <span>{ignored} linhas de contexto fora do cadastro</span>}
               <span className="green">{valid.length} para importar</span>
               <span>{duplicates} duplicados</span>
               <span>{invalid} inválidos</span>

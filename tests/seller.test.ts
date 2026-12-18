@@ -7,6 +7,17 @@ import { answer, lookup } from "../server/intelligence"
 import { empty, priorities } from "../shared/model"
 import { today } from "../shared/dates"
 import { totals } from "../shared/finance"
+it("mantém ofertas distintas por certificadora e tipo, sem perder preços anteriores", () => {
+  const w = empty()
+  apply(w, { type: "catalog", rows: [{ name: "Marketing", price: 50000 }] })
+  const rows = [
+    { name: "Marketing", track: "Técnico", certifier: "SEI" },
+    { name: "Marketing", track: "Sequencial", certifier: "FAMAR", hours: 1620 },
+  ] as const
+  apply(w, { type: "catalog", rows: [...rows] })
+  apply(w, { type: "catalog", rows: [{ ...rows[1], price: 90000 }] })
+  expect(w.courses).toEqual([{ name: "Marketing", price: 50000 }, rows[0], { ...rows[1], price: 90000 }])
+})
 it("rejeita link substituído, revogado ou expirado e não mistura cadastros", async () => {
   const store = local(":memory:")
   const app = appFor(store)

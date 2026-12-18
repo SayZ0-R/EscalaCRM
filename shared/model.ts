@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { today } from "./dates.js"
 import { amount, month, rule, saleForm, initialRule, type Sale, type Rule } from "./finance.js"
 export const stageNames = [
   "Novo lead",
@@ -100,8 +101,55 @@ export type Batch = {
   review: number
   detected: number
 }
-export const courseForm = z.object({ name: limited.min(2), price: amount.optional() })
-export const studentForm = z.object({
+export const courseForm = z.object({
+  name: limited.min(2),
+  price: amount.optional(),
+  certifier: limited.optional(),
+  track: z.enum(["Técnico", "Sequencial"]).optional(),
+  hours: z.int().min(1).max(99999).optional(),
+})
+export function courseLabel(c: Pick<z.output<typeof courseForm>, "name" | "certifier" | "track">) {
+  return [c.name, c.track, c.certifier].filter(Boolean).join(" · ")
+}
+export const states = [
+  "AC",
+  "AL",
+  "AP",
+  "AM",
+  "BA",
+  "CE",
+  "DF",
+  "ES",
+  "GO",
+  "MA",
+  "MT",
+  "MS",
+  "MG",
+  "PA",
+  "PB",
+  "PR",
+  "PE",
+  "PI",
+  "RJ",
+  "RN",
+  "RS",
+  "RO",
+  "RR",
+  "SC",
+  "SP",
+  "SE",
+  "TO",
+] as const
+export const civilStatuses = [
+  "Solteiro(a)",
+  "Casado(a)",
+  "União estável",
+  "Separado(a)",
+  "Divorciado(a)",
+  "Viúvo(a)",
+  "Outro",
+] as const
+const previousStudentForm = z.object({
   name: limited.min(2),
   phone: contact,
   email: z.email().max(160),
@@ -109,6 +157,30 @@ export const studentForm = z.object({
   education: limited.min(2),
   consent: z.literal(true),
 })
+export const studentForm = previousStudentForm
+  .omit({ city: true, education: true })
+  .extend({
+    cpf: z
+      .string()
+      .trim()
+      .regex(/^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/, "Informe os 11 dígitos do CPF.")
+      .transform((v) => v.replace(/\D/g, "")),
+    rg: limited.min(2, "Informe o RG."),
+    issuer: limited.min(2, "Informe o órgão emissor."),
+    birthDate: z.iso.date().refine((d) => d <= today(), "A data de nascimento não pode ser futura."),
+    civilStatus: z.enum(civilStatuses),
+    father: optional,
+    mother: optional,
+    birthCity: limited.min(2, "Informe a cidade de nascimento."),
+    birthState: z.enum(states),
+    address: z.string().trim().min(3, "Informe o endereço completo.").max(300),
+    zip: z
+      .string()
+      .trim()
+      .regex(/^\d{5}-?\d{3}$/, "Informe os 8 dígitos do CEP.")
+      .transform((v) => v.replace("-", "")),
+  })
+  .strict()
 export const quoteForm = z.object({
   course: limited.min(1),
   price: amount.min(1),
@@ -121,11 +193,12 @@ export type Reservation = {
   id: string
   lead: string
   course: string
+  price?: number
   hash: string
   expires: number
   created: string
   revoked?: boolean
-  student?: z.output<typeof studentForm>
+  student?: z.output<typeof studentForm> | z.output<typeof previousStudentForm>
   submitted?: string
   enrolled?: string
 }
@@ -177,6 +250,7 @@ export const command = z.discriminatedUnion("type", [
     type: z.literal("invite"),
     lead: id,
     course: limited.min(1),
+    price: amount.min(1).optional(),
     hash: z.string().regex(/^[a-f0-9]{64}$/),
   }),
   z.object({ type: z.literal("revoke"), id }),

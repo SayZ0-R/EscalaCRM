@@ -27,7 +27,7 @@ import {
   type Sale,
 } from "../shared/finance"
 import { dateBR, today, monthName } from "../shared/dates"
-import { findLead, key } from "../shared/model"
+import { findLead, key, courseLabel } from "../shared/model"
 import {
   Add,
   Badge,
@@ -194,7 +194,7 @@ export function SaleForm({ id, lead }: { id?: string; lead?: string }) {
           </Field>
           <datalist id="sale-courses">
             {w.courses?.map((c) => (
-              <option key={c.name} value={c.name} />
+              <option key={courseLabel(c)} value={courseLabel(c)} />
             ))}
           </datalist>
           <Field title="Categoria">

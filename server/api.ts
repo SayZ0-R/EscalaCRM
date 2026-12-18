@@ -133,7 +133,7 @@ export function appFor(store: Store, serve = false) {
         r && l && canOffer(w, l) && !r.revoked && !r.student && r.expires > Date.now(),
         "Link inválido, expirado ou já utilizado.",
       )
-      if (!student) return { course: r.course, org: w.profile.org }
+      if (!student) return { course: r.course, org: w.profile.org, price: r.price }
       r.student = student
       r.submitted = timeNow()
       l.revision++

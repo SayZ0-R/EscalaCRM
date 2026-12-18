@@ -274,7 +274,7 @@ function OverlayContent({ modal: m }: { modal: Overlay }) {
     case "quote":
       return <Proposal id={m.id!} />
     case "invite":
-      return <Invite id={m.id!} />
+      return <Invite id={m.id} reservation={m.reservation} />
     case "sale":
       return <SaleForm id={m.id} lead={m.lead} />
     case "task":

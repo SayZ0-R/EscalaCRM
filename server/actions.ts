@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { brl, calculateSale, net, closed, ensure, monthly } from "../shared/finance.js"
 import {
   canOffer,
+  courseLabel,
   command,
   findLead,
   key,
@@ -83,14 +84,15 @@ export function apply(w: Workspace, raw: Command) {
   }
   switch (c.type) {
     case "catalog": {
-      const table = new Map((w.courses ?? []).map((row) => [key(row.name), row]))
+      const table = new Map((w.courses ?? []).map((row) => [key(courseLabel(row)), row]))
       ensure(
-        new Set(c.rows.map((row) => key(row.name))).size === c.rows.length,
+        new Set(c.rows.map((row) => key(courseLabel(row)))).size === c.rows.length,
         "Há cursos repetidos na revisão.",
       )
       for (const row of c.rows) {
-        const k = key(row.name)
-        table.set(k, { ...row, price: row.price ?? table.get(k)?.price })
+        const k = key(courseLabel(row))
+        const old = table.get(k)
+        table.set(k, { ...old, ...row, price: row.price ?? old?.price })
       }
       w.courses = [...table.values()]
       break
@@ -111,6 +113,10 @@ export function apply(w: Workspace, raw: Command) {
       const l = active(c.lead)
       ensure(canOffer(w, l), "Contato comercial restrito.")
       const rows = (w.reservations ??= [])
+      ensure(
+        !rows.some((r) => r.enrolled && r.lead === l.id && key(r.course) === key(c.course)),
+        "Este lead já está matriculado no curso.",
+      )
       ensure(!rows.some((r) => r.hash === c.hash), "Link já registrado.")
       for (const r of rows)
         if (r.lead === l.id && key(r.course) === key(c.course) && !r.student) r.revoked = true
@@ -118,6 +124,7 @@ export function apply(w: Workspace, raw: Command) {
         id: randomUUID(),
         lead: l.id,
         course: c.course,
+        price: c.price,
         hash: c.hash,
         created: at,
         expires: Date.now() + 72 * 3600000,

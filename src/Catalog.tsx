@@ -1,77 +1,56 @@
+import { catalogImage } from "./catalogImage"
 import { useState, useEffect } from "react"
 import { BookOpen, ImagePlus, Send, Pencil } from "lucide-react"
 import { Page, Panel, Field, useCRM, Empty } from "./core"
-import { brl, cents, moneyInput, ensure } from "../shared/finance"
-import { key } from "../shared/model"
+import { brl, cents, moneyInput } from "../shared/finance"
+import { key, courseLabel } from "../shared/model"
 
-type Draft = { name: string; price: string }
-function split(text: string): Draft[] {
-  return text
-    .split(/\r?\n/)
-    .filter((x) => x.trim())
-    .map((line) => {
-      const match = line.trim().match(/^(.*?)\s*(?:[;|\t]|R\$|\s+)\s*(?:R\$\s*)?([\d.]+(?:,\d{1,2})?)$/)
-      return match ? { name: match[1].trim(), price: match[2] } : { name: line.trim(), price: "" }
-    })
-}
-async function read(file: File) {
-  ensure(
-    /^image\/(png|jpeg|webp)$/.test(file.type) && file.size <= 8000000,
-    "Escolha uma imagem PNG, JPEG ou WebP de até 8 MB.",
-  )
-  const bitmap = await createImageBitmap(file)
-  const canvas = document.createElement("canvas")
-  const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height))
-  canvas.width = Math.round(bitmap.width * scale)
-  canvas.height = Math.round(bitmap.height * scale)
-  const ctx = canvas.getContext("2d")!
-  ctx.fillStyle = "white"
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  bitmap.close()
-  const { createWorker, OEM } = await import("tesseract.js")
-  const base = location.origin + "/api/ocr/"
-  const worker = await createWorker("por", OEM.LSTM_ONLY, {
-    workerPath: base + "worker.min.js",
-    corePath: base + "tesseract-core-lstm.wasm.js",
-    langPath: base.slice(0, -1),
-    cacheMethod: "none",
-    errorHandler: () => {},
-  })
-  try {
-    return (await worker.recognize(canvas)).data.text
-  } finally {
-    await worker.terminate()
-  }
-}
-
+import { courseList, type CourseDraft as Draft } from "./courseList"
 export function Catalog() {
   const { w, save, busy, notify } = useCRM()
   const [message, setMessage] = useState("")
   const [log, setLog] = useState<string[]>([])
   const [rows, setRows] = useState<Draft[]>([])
+  const [uncertain, setUncertain] = useState<Draft[]>([])
   const [reading, setReading] = useState(false)
+  const [progress, setProgress] = useState("")
   const [filter, setFilter] = useState("")
   const [photo, setPhoto] = useState("")
   const courses = w.courses ?? []
-  const visible = courses.filter((c) => key(c.name).includes(key(filter)))
+  const visible = courses.filter((c) => key(courseLabel(c)).includes(key(filter)))
+  const labels = rows.map((row) => key(courseLabel(row)))
+  const duplicates = new Set(labels.filter((l, i) => labels.indexOf(l) !== i))
+  function edit(index: number, patch: Partial<Draft>) {
+    setRows((prev) => prev.map((item, i) => (index === i ? { ...item, ...patch } : item)))
+  }
   useEffect(
     () => () => {
       if (photo) URL.revokeObjectURL(photo)
     },
     [photo],
   )
-  function review(text: string, source: string) {
-    const list = split(text)
-    if (!list.length) {
-      notify("Não consegui ler cursos. Digite os nomes ou tente outra foto.", true)
+  function review(result: ReturnType<typeof courseList>, source: string) {
+    const { rows: list, uncertain: others, ignored } = result
+    if (!list.length && !others.length) {
+      notify("Nenhum curso identificado. Use o formato Curso seguido de dois pontos e o nome.", true)
       return
     }
-    if (list.length + rows.length > 250) {
+    if (list.length + others.length + rows.length + uncertain.length > 250) {
       notify("Revise até 250 cursos por vez.", true)
       return
     }
-    setLog((prev) => [...prev, source])
+    setLog((prev) => [
+      ...prev,
+      source +
+        " · " +
+        list.length +
+        " cursos · " +
+        others.length +
+        " a verificar · " +
+        ignored +
+        " linhas ignoradas",
+    ])
+    setUncertain((prev) => [...prev, ...others])
     setRows((prev) => [...prev, ...list])
     setMessage("")
   }
@@ -79,9 +58,10 @@ export function Catalog() {
     if (!file || reading) return
     setReading(true)
     try {
-      const text = await read(file)
+      setProgress("Lendo a imagem…")
+      const result = await catalogImage(file, setProgress)
       setPhoto(URL.createObjectURL(file))
-      review(text, file.name)
+      review(result, file.name)
     } catch {
       notify("Falha na leitura. Confira a imagem ou cole a lista como texto.", true)
     } finally {
@@ -92,6 +72,9 @@ export function Catalog() {
     try {
       const data = rows.map((row) => ({
         name: row.name,
+        track: row.track,
+        certifier: row.certifier?.trim() || undefined,
+        hours: row.hours,
         price: row.price.trim() ? cents(row.price) : undefined,
       }))
       if (await save({ type: "catalog", rows: data }, "Catálogo atualizado")) {
@@ -112,6 +95,7 @@ export function Catalog() {
         className="edu-grid"
         onPaste={(e) => {
           const file = e.clipboardData.files[0]
+          if (e.clipboardData.getData("text/plain").includes("\t")) return
           if (file) {
             e.preventDefault()
             void picture(file)
@@ -126,8 +110,8 @@ export function Catalog() {
         <Panel title="Assistente de catálogo">
           <div className="pad stack">
             <div className="notice">
-              Envie uma lista com um curso por linha. Exemplo: Enfermagem R$ 900,00. Também pode colar uma
-              imagem com Ctrl+V aqui.
+              Cole um print ou uma tabela com os títulos Curso, Certificadora e Valor. Em listas, use
+              “Enfermagem R$ 900,00” ou “Curso: Enfermagem” quando não houver preço.
             </div>
             {log.slice(-4).map((v, i) => (
               <div key={i} className="catalog-msg">
@@ -135,40 +119,113 @@ export function Catalog() {
               </div>
             ))}
             {photo && <img src={photo} alt="Imagem para conferir" className="catalog-image" />}
-            {reading && <p role="status">Lendo a imagem…</p>}
-            {rows.length > 0 && (
-              <>
-                <p>
-                  Confira {rows.length} linha(s). Nomes iguais atualizam o preço. Preço em branco preserva o
-                  anterior. Remova títulos e corrija erros de leitura.
-                </p>
-                {rows.map((row, i) => (
-                  <div className="catalog-row" key={i}>
-                    <input
-                      aria-label={"Curso " + (i + 1)}
-                      value={row.name}
-                      onChange={(e) =>
-                        setRows(rows.map((r, j) => (i === j ? { ...r, name: e.target.value } : r)))
-                      }
-                    />
-                    <input
-                      aria-label={"Preço " + (i + 1)}
-                      placeholder="R$"
-                      inputMode="decimal"
-                      value={row.price}
-                      onChange={(e) =>
-                        setRows(rows.map((r, j) => (i === j ? { ...r, price: e.target.value } : r)))
-                      }
-                    />
+            {reading && <p role="status">{progress}</p>}
+            {uncertain.length > 0 && (
+              <details open>
+                <summary>Fora do catálogo · {uncertain.length} a verificar</summary>
+                <p>Estas linhas só entram na revisão se você escolher incluir.</p>
+                {uncertain.map((item, i) => (
+                  <div className="split" key={i}>
+                    <span>
+                      {item.name} {item.price}
+                    </span>
                     <button
-                      aria-label={"Remover linha " + (i + 1)}
-                      onClick={() => setRows(rows.filter((_, j) => i !== j))}
+                      onClick={() => {
+                        setRows((prev) => [...prev, item])
+                        setUncertain((prev) => prev.filter((_, j) => j !== i))
+                      }}
                     >
-                      ×
+                      Incluir como curso
                     </button>
                   </div>
                 ))}
-                <button disabled={busy || reading} className="primary" onClick={commit}>
+                <button onClick={() => setUncertain([])}>Descartar sugestões</button>
+              </details>
+            )}
+            {rows.length > 0 && (
+              <>
+                <p>Confira {rows.length} ofertas. O preço em branco preserva o anterior.</p>
+                {rows.some((r) => r.track) && (
+                  <div className="notice">
+                    <b>
+                      {rows.filter((r) => r.track === "Técnico").length} técnicos ·{" "}
+                      {rows.filter((r) => r.track === "Sequencial").length} sequenciais
+                    </b>
+                    <p>
+                      Confira a certificadora, o tipo e a carga horária. A coluna sem título foi atribuída à
+                      SEI.
+                    </p>
+                  </div>
+                )}
+                {duplicates.size > 0 && <p role="alert">Revise as ofertas repetidas antes de confirmar.</p>}
+                <div className="catalog-review">
+                  {rows.map((row, i) => (
+                    <div className="catalog-row" key={i}>
+                      <input
+                        aria-label={"Curso " + (i + 1)}
+                        value={row.name}
+                        onChange={(e) =>
+                          setRows(rows.map((r, j) => (i === j ? { ...r, name: e.target.value } : r)))
+                        }
+                      />
+                      <input
+                        aria-label={"Preço " + (i + 1)}
+                        placeholder="R$"
+                        inputMode="decimal"
+                        value={row.price}
+                        onChange={(e) =>
+                          setRows(rows.map((r, j) => (i === j ? { ...r, price: e.target.value } : r)))
+                        }
+                      />
+                      <button
+                        aria-label={"Remover linha " + (i + 1)}
+                        onClick={() => setRows(rows.filter((_, j) => i !== j))}
+                      >
+                        ×
+                      </button>
+                      {(row.track || row.certifier) && (
+                        <div className="catalog-meta">
+                          <select
+                            aria-label={"Tipo " + (i + 1)}
+                            value={row.track ?? ""}
+                            onChange={(e) => edit(i, { track: e.target.value as Draft["track"] })}
+                          >
+                            <option value="Técnico">Técnico</option>
+                            <option value="Sequencial">Sequencial</option>
+                          </select>
+                          <input
+                            aria-label={"Certificadora " + (i + 1)}
+                            placeholder="Certificadora"
+                            value={row.certifier ?? ""}
+                            onChange={(e) => edit(i, { certifier: e.target.value })}
+                          />
+                          <label>
+                            <input
+                              aria-label={"Horas " + (i + 1)}
+                              type="number"
+                              min={1}
+                              max={99999}
+                              placeholder="Horas"
+                              value={row.hours ?? ""}
+                              onChange={(e) =>
+                                edit(i, { hours: e.target.value ? Number(e.target.value) : undefined })
+                              }
+                            />{" "}
+                            h
+                          </label>
+                        </div>
+                      )}
+                      {duplicates.has(labels[i]) && <small className="red">Oferta repetida</small>}
+                    </div>
+                  ))}
+                </div>
+                <button
+                  disabled={
+                    busy || reading || !!duplicates.size || rows.some((r) => r.name.trim().length < 2)
+                  }
+                  className="primary"
+                  onClick={commit}
+                >
                   Confirmar atualização
                 </button>
               </>
@@ -196,7 +253,10 @@ export function Catalog() {
                   }}
                 />
               </label>
-              <button disabled={reading || !message.trim()} onClick={() => review(message, message)}>
+              <button
+                disabled={reading || !message.trim()}
+                onClick={() => review(courseList(message), "Lista colada")}
+              >
                 <Send />
                 Enviar lista
               </button>
@@ -219,15 +279,16 @@ export function Catalog() {
               />
             )}
             {visible.map((c) => (
-              <div key={c.name} className="split">
+              <div key={courseLabel(c)} className="split">
                 <div>
                   <b>{c.name}</b>
+                  <p>{[c.track, c.certifier, c.hours && c.hours + " h"].filter(Boolean).join(" · ")}</p>
                   <p>{c.price ? brl(c.price) : "Preço sob consulta"}</p>
                 </div>
                 <button
                   aria-label={"Atualizar preço de " + c.name}
                   onClick={() => {
-                    setRows([...rows, { name: c.name, price: c.price ? moneyInput(c.price) : "" }])
+                    setRows([...rows, { ...c, price: c.price ? moneyInput(c.price) : "" }])
                     window.scrollTo(0, 0)
                   }}
                 >

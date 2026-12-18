@@ -69,3 +69,28 @@ A suíte de navegador inclui o cenário de R$ 19.440,00 mais R$ 810,00, com ganh
 ### Limites de validação
 
 Os testes externos usaram respostas simuladas, contas fictícias e assinaturas geradas localmente. Nenhum banco Supabase foi alterado, nenhuma mensagem foi enviada e nenhuma chamada paga à OpenAI foi feita. A base local iniciou com zero leads e zero vendas. Consulte [as pendências](ROADMAP.md) e [a configuração das integrações](docs/INTEGRACOES.md).
+
+## OCR de leads em demonstração
+
+Demonstração de importação de leads por print com OCR local em português. Use nome e telefone brasileiro com DDD por linha. Confira e corrija os dados antes da confirmação. Validado no Chrome com dois contatos fictícios, sem API externa. Layouts complexos e fotos reais ainda exigem avaliação.
+
+## Colar dados da planilha
+
+Importação por colagem de células em Importação inteligente. Com títulos, o CRM usa o mapeamento da planilha. Sem títulos, sugere nome, telefone e e-mail. Confira as colunas antes de confirmar. Teste em Chrome com banco em memória validou dois cadastros, exclusão de duplicado do lote e leitura sem cabeçalho.
+
+Corrigida a colagem com primeira linha incompleta. Células ausentes ficam vazias para revisão. Cobertura em pastedSheet.test.ts e paste.spec.ts.
+
+## Revisão de origens e certificadoras
+
+Na revisão de leads, linhas de origem reconhecidas ficam fora do cadastro e podem preencher Origem. O catálogo distingue colunas de curso, certificadora e valor. Linhas ambíguas exigem inclusão manual. A análise usa regras locais e pode errar em layouts desconhecidos. Validação com dados fictícios em reading.test.ts e reading.spec.ts. Passaram 48 testes unitários e 10 cenários no Chrome.
+
+A importação separa o botão Abrir do número de WhatsApp e identifica erros do telefone e do WhatsApp separadamente. Teste de regressão em business.test.ts.
+
+## Encarte Nossos Cursos
+OCR por regiões do encarte completo em quatro colunas. A quarta coluna superior continua a SEI. Tipo, certificadora e horas são opcionais e editáveis. A identificação usa nome, tipo e certificadora. Ofertas antigas sem esses dados continuam separadas. O teste com CATALOG_IMAGE em banco temporário leu 66 técnicos e 33 sequenciais. Outros desenhos usam o leitor de listas.
+
+## Reserva por lead, curso e preço
+Em Reservas e matrículas, clique em **Gerar reserva de matrícula**, escolha o lead e o curso, confira o preço combinado e clique em **Gerar reserva**. Copie o link antes de fechar ou abra **Testar formulário**. Na demonstração, o link só funciona neste computador, por 72 horas e uma única vez. Use dados fictícios. O aluno vê a organização, o curso e o preço. A resposta fica pendente de conferência e não cria uma venda.
+
+## Formulário de inscrição
+O formulário local pede nome completo, CPF, RG, órgão emissor, nascimento, estado civil, filiação opcional, cidade e UF de nascimento, e-mail, telefone, endereço, CEP e autorização. O curso vem da reserva. O formato do CPF e do CEP é conferido sem consulta externa. Use apenas dados fictícios. A resposta é salva no banco local e fica em **Ver dados da inscrição**. A prévia /reserva#previa tem envio desativado.
